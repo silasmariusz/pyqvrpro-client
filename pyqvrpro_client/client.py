@@ -160,6 +160,25 @@ class QVRProClient:
             import json
             return json.loads(text)
 
+    async def _post_json(
+        self,
+        path: str,
+        payload: dict | None = None,
+        params: dict | None = None,
+    ) -> dict:
+        """POST JSON with an authenticated SID."""
+        query = dict(params or {})
+        query.setdefault("sid", await self._get_valid_sid())
+        url = f"{self._base_url()}/{self._prefix}{path}"
+        session = await self._ensure_session()
+        async with session.post(url, params=query, json=(payload or {})) as resp:
+            text = await resp.text()
+            resp.raise_for_status()
+            if not text.strip():
+                return {}
+            import json
+            return json.loads(text)
+
     # --- API methods ---
 
     async def get_cameras(self) -> list[dict]:
@@ -231,6 +250,42 @@ class QVRProClient:
         async with session.get(url, params=params) as resp:
             resp.raise_for_status()
             return await resp.read()
+
+    async def get_streams(self, guid: str) -> list[dict]:
+        """Get available stream definitions for a camera GUID."""
+        data = await self._get_json(f"/qshare/StreamingOutput/channel/{guid}/streams", {"sid": await self._get_valid_sid()})
+        streams = data.get("streams")
+        if isinstance(streams, list):
+            return streams
+        if isinstance(data.get("streamInfos"), list):
+            return data["streamInfos"]
+        return []
+
+    async def get_live_stream_uri(
+        self,
+        guid: str,
+        stream: int = 0,
+        *,
+        protocol: str = "hls",
+    ) -> str:
+        """Publish and return a live stream URI for the selected stream index."""
+        data = await self._post_json(
+            f"/qshare/StreamingOutput/channel/{guid}/stream/{stream}/liveStream",
+            payload={"protocol": protocol},
+        )
+        uri = data.get("resourceUris")
+        if isinstance(uri, str) and uri:
+            return uri
+        if isinstance(uri, list) and uri:
+            first = uri[0]
+            if isinstance(first, str):
+                return first
+            if isinstance(first, dict):
+                for key in ("uri", "url", "resourceUri"):
+                    value = first.get(key)
+                    if isinstance(value, str) and value:
+                        return value
+        raise ApiError("No live stream URI in response")
 
     async def get_metadata_events(
         self,

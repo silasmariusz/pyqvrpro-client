@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import aiohttp
 from aiohttp import ClientTimeout
@@ -261,6 +262,31 @@ class QVRProClient:
             return data["streamInfos"]
         return []
 
+    async def get_streaming_channels(self) -> list[dict]:
+        """Get channel inventory from StreamingOutput/channels."""
+        data = await self._get_json("/qshare/StreamingOutput/channels", {"sid": await self._get_valid_sid()})
+        for key in ("channels", "channelInfos", "data", "items"):
+            value = data.get(key)
+            if isinstance(value, list):
+                return [item for item in value if isinstance(item, dict)]
+        return []
+
+    async def get_channels_with_streams(self) -> list[dict[str, Any]]:
+        """Get channel list and enrich every channel with stream definitions."""
+        channels = await self.get_streaming_channels()
+        result: list[dict[str, Any]] = []
+        for channel in channels:
+            guid = channel.get("guid")
+            if not isinstance(guid, str) or not guid:
+                continue
+            merged = dict(channel)
+            try:
+                merged["streams"] = await self.get_streams(guid)
+            except Exception:
+                merged["streams"] = []
+            result.append(merged)
+        return result
+
     async def get_live_stream_uri(
         self,
         guid: str,
@@ -269,23 +295,39 @@ class QVRProClient:
         protocol: str = "hls",
     ) -> str:
         """Publish and return a live stream URI for the selected stream index."""
+        protocol = protocol.lower()
         data = await self._post_json(
             f"/qshare/StreamingOutput/channel/{guid}/stream/{stream}/liveStream",
             payload={"protocol": protocol},
         )
         uri = data.get("resourceUris")
         if isinstance(uri, str) and uri:
-            return uri
+            return self._normalize_live_stream_uri(uri, protocol=protocol)
         if isinstance(uri, list) and uri:
             first = uri[0]
             if isinstance(first, str):
-                return first
+                return self._normalize_live_stream_uri(first, protocol=protocol)
             if isinstance(first, dict):
                 for key in ("uri", "url", "resourceUri"):
                     value = first.get(key)
                     if isinstance(value, str) and value:
-                        return value
+                        return self._normalize_live_stream_uri(value, protocol=protocol)
         raise ApiError("No live stream URI in response")
+
+    def _normalize_live_stream_uri(self, uri: str, *, protocol: str) -> str:
+        """Normalize published URI for downstream HA usage."""
+        if protocol != "rtsp":
+            return uri
+        parts = urlsplit(uri)
+        if parts.scheme.lower() != "rtsp":
+            return uri
+        if "@" in parts.netloc:
+            return uri
+        # Embed auth in RTSP URI so HA/ffmpeg can open protected camera endpoints.
+        user_enc = quote(self._user, safe="")
+        pwd_enc = quote(self._password, safe="")
+        auth_netloc = f"{user_enc}:{pwd_enc}@{parts.netloc}"
+        return urlunsplit((parts.scheme, auth_netloc, parts.path, parts.query, parts.fragment))
 
     async def get_metadata_events(
         self,

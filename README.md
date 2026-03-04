@@ -12,7 +12,7 @@ Async Python client for QNAP QVR Pro / QVR Elite / QVR Surveillance.
 ## Installation
 
 ```bash
-pip install "pyqvrpro-client @ https://github.com/silasmariusz/pyqvrpro-client/archive/refs/tags/v0.2.0.1003.zip"
+pip install "pyqvrpro-client @ https://github.com/silasmariusz/pyqvrpro-client/archive/refs/tags/v0.2.0.1004.zip"
 ```
 
 ## Usage
